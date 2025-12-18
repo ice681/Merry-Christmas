@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>圣诞树 - 白底高亮版</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            /* 1. 强制纯白背景 */
+            background-color: #ffffff;
+            cursor: pointer;
+        }
+        canvas {
+            display: block;
+            /* 确保 canvas 撑满 */
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="canvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+
+    let width, height;
+    let particles = [];
+    
+    // 2. 颜色全面加深，适配白底
+    // 深绿、墨绿、橄榄色
+    const leafColors = ['#006400', '#228B22', '#556B2F', '#008000']; 
+    // 深红、深紫、浓金、宝蓝
+    const ornamentColors = ['#DC143C', '#C71585', '#D2691E', '#00008B']; 
+    // 深咖啡色树干
+    const trunkColor = '#8B4513'; 
+    // 金橘色星星
+    const starColor = '#FF8C00'; 
+
+    const mouse = { x: null, y: null, active: false };
+
+    // 强制初始化尺寸
+    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', () => {
+        resize();
+        init(); // 窗口变动时重置粒子，防止变形
+    });
+    resize();
+
+    window.addEventListener('mousemove', e => {
+        mouse.x = e.clientX;
+        mouse.y = e.clientY;
+        mouse.active = true;
+    });
+
+    // 树的坐标生成逻辑
+    function getTreePoint(scale) {
+        const rand = Math.random();
+        let x, y, color, type;
+        // 粒子基础大小倍率
+        let rSize = 1; 
+
+        // 顶星 (5%)
+        if (rand < 0.05) {
+            const r = Math.random() * 10;
+            const angle = Math.random() * Math.PI * 2;
+            x = Math.cos(angle) * r;
+            y = Math.sin(angle) * r - 260; 
+            color = starColor;
+            type = 'star';
+            rSize = 2.8; // 星星很大
+        } 
+        // 树干 (10%)
+        else if (rand < 0.15) {
+            x = (Math.random() - 0.5) * 50; 
+            y = 160 + Math.random() * 70;   
+            color = trunkColor;
+            type = 'trunk';
+            rSize = 1.5;
+        } 
+        // 树叶与装饰 (85%)
+        else {
+            const layer = Math.random();
+            let topY, bottomY, bottomWidth;
+            
+            // 三层结构，稍微调宽一点，更胖更显眼
+            if (layer < 0.3) {
+                topY = -250; bottomY = -100; bottomWidth = 140;
+            } else if (layer < 0.6) {
+                topY = -130; bottomY = 40; bottomWidth = 240;
+            } else {
+                topY = 10; bottomY = 180; bottomWidth = 340;
+            }
+
+            // 三角形随机点
+            const r1 = Math.random();
+            const r2 = Math.random();
+            const sqrtR1 = Math.sqrt(r1);
+            
+            const Ax = 0, Ay = topY;
+            const Bx = -bottomWidth/2, By = bottomY;
+            const Cx = bottomWidth/2, Cy = bottomY;
+
+            x = (1 - sqrtR1) * Ax + (sqrtR1 * (1 - r2)) * Bx + (sqrtR1 * r2) * Cx;
+            y = (1 - sqrtR1) * Ay + (sqrtR1 * (1 - r2)) * By + (sqrtR1 * r2) * Cy;
+
+            // 装饰球逻辑
+            if (Math.random() < 0.2) { 
+                color = ornamentColors[Math.floor(Math.random() * ornamentColors.length)];
+                type = 'ornament';
+                rSize = 2.5; // 装饰球很大
+            } else {
+                color = leafColors[Math.floor(Math.random() * leafColors.length)];
+                type = 'leaf';
+                rSize = 1.8; // 叶子也加粗
+            }
+        }
+
+        // 加上偏移量，居中
+        return {
+            x: x * scale + width / 2,
+            y: y * scale + height / 2 + 50, // 整体下移一点
+            color: color,
+            type: type,
+            rSize: rSize
+        };
+    }
+
+    class Particle {
+        constructor() {
+            this.x = Math.random() * width;
+            this.y = Math.random() * height;
+            this.vx = 0;
+            this.vy = 0;
+            this.friction = 0.90; 
+            this.springFactor = 0.08; 
+            
+            // 初始化目标
+            this.respawn();
+        }
+
+        respawn() {
+            // 3. 动态计算缩放，防止树太小
+            // 保证 scale 至少是 0.5，避免 width 为 0 时出错
+            const minDim = Math.min(width, height) || 800; 
+            const scale = minDim / 550; 
+            
+            const target = getTreePoint(scale);
+            this.homeX = target.x;
+            this.homeY = target.y;
+            this.color = target.color;
+            this.type = target.type;
+            // 粒子大小保证至少 2px，最大 6px
+            this.size = (Math.random() * 2 + 2) * target.rSize; 
+        }
+
+        update() {
+            // 归位力
+            const dx = this.homeX - this.x;
+            const dy = this.homeY - this.y;
+            
+            // 鼠标交互：风暴/排斥
+            let mouseForceX = 0;
+            let mouseForceY = 0;
+
+            if (mouse.active) {
+                const mDx = mouse.x - this.x;
+                const mDy = mouse.y - this.y;
+                const dist = Math.sqrt(mDx*mDx + mDy*mDy);
+                
+                if (dist < 200) {
+                    const factor = (200 - dist) / 200;
+                    const angle = Math.atan2(mDy, mDx);
+                    // 旋转+推开
+                    mouseForceX -= Math.sin(angle) * 15 * factor;
+                    mouseForceY += Math.cos(angle) * 15 * factor;
+                    mouseForceX -= Math.cos(angle) * 5 * factor;
+                    mouseForceY -= Math.sin(angle) * 5 * factor;
+                }
+            }
+
+            this.vx += dx * this.springFactor + mouseForceX * 0.1;
+            this.vy += dy * this.springFactor + mouseForceY * 0.1;
+
+            this.vx *= this.friction;
+            this.vy *= this.friction;
+
+            this.x += this.vx;
+            this.y += this.vy;
+        }
+
+        draw() {
+            ctx.beginPath();
+            // 使用 rect 而不是 arc，渲染性能更好且在某些屏幕更清晰
+            ctx.rect(this.x, this.y, this.size, this.size);
+            ctx.fillStyle = this.color;
+            ctx.fill();
+        }
+    }
+
+    function init() {
+        particles = [];
+        // 4. 粒子数量：2200个，保证茂密
+        for (let i = 0; i < 2200; i++) {
+            particles.push(new Particle());
+        }
+    }
+
+    // 确保页面加载完后执行
+    setTimeout(() => {
+        resize();
+        init();
+        animate();
+    }, 100);
+
+    function animate() {
+        // 5. 白底拖尾：用带透明度的白色清空画布
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.4)'; 
+        ctx.fillRect(0, 0, width, height);
+
+        particles.forEach(p => {
+            p.update();
+            p.draw();
+        });
+
+        requestAnimationFrame(animate);
+    }
+    
+    // 点击炸开
+    window.addEventListener('mousedown', () => {
+        particles.forEach(p => {
+            p.vx = (Math.random() - 0.5) * 50;
+            p.vy = (Math.random() - 0.5) * 50;
+        });
+    });
+
+</script>
+</body>
+</html>
